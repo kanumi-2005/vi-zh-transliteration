@@ -20,8 +20,6 @@ class TransliterationDataset(Dataset):
         samples: list[dict],
         vocab: Vocabulary,
         direction: str = "both",
-        zh_tokenizer_mode: str = "jieba",
-        zh_use_hmm: bool = True,
     ) -> None:
         """Initialize the dataset and encode all samples."""
         if direction not in {"vi_to_zh", "zh_to_vi", "both"}:
@@ -31,10 +29,7 @@ class TransliterationDataset(Dataset):
         self.direction = direction
 
         self.vi_tokenizer = VietnameseTokenizer()
-        self.zh_tokenizer = ChineseTokenizer(
-            mode=zh_tokenizer_mode,
-            use_hmm=zh_use_hmm,
-        )
+        self.zh_tokenizer = ChineseTokenizer()
 
         self.directions = {
             "vi_to_zh": [

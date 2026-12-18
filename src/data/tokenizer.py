@@ -11,14 +11,6 @@ class VietnameseTokenizer:
 class ChineseTokenizer:
     """Character-level tokenizer for Chinese text."""
 
-    def __init__(self, mode="character", use_hmm=False):
-        if mode != "character":
-            raise ValueError(
-                f"Unsupported Chinese tokenizer: {mode}"
-            )
-
-        self.mode = mode
-
     def tokenize(self, text: str) -> list[str]:
         text = text.strip()
 

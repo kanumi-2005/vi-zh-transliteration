@@ -9,11 +9,9 @@ class TransliterationCollator:
 
     def __init__(
         self,
-        src_pad_token_id: int,
-        tgt_pad_token_id: int,
+        pad_id: int,
     ) -> None:
-        self.src_pad_token_id = src_pad_token_id
-        self.tgt_pad_token_id = tgt_pad_token_id
+        self.pad_id = pad_id
 
     def __call__(
         self,
@@ -23,13 +21,13 @@ class TransliterationCollator:
         src = pad_sequence(
             [item["src"] for item in batch],
             batch_first=True,
-            padding_value=self.src_pad_token_id,
+            padding_value=self.pad_id,
         )
 
         tgt = pad_sequence(
             [item["tgt"] for item in batch],
             batch_first=True,
-            padding_value=self.tgt_pad_token_id,
+            padding_value=self.pad_id,
         )
 
         return {

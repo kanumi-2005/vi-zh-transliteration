@@ -17,8 +17,7 @@ def create_train_val_dataloaders(
 ) -> tuple[DataLoader, DataLoader]:
     """Create training and validation DataLoaders."""
     collator = TransliterationCollator(
-        src_pad_token_id=model_config.src_pad_token_id,
-        tgt_pad_token_id=model_config.tgt_pad_token_id,
+        pad_id=model_config.pad_id,
     )
 
     common_args = {
@@ -52,8 +51,7 @@ def create_test_dataloader(
 ) -> DataLoader:
     """Create a test DataLoader."""
     collator = TransliterationCollator(
-        src_pad_token_id=model_config.src_pad_token_id,
-        tgt_pad_token_id=model_config.tgt_pad_token_id,
+        pad_id=model_config.pad_id,
     )
 
     return DataLoader(

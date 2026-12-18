@@ -54,5 +54,24 @@ class Corpus:
                     + "\n"
                 )
 
+    def load_jsonl(self, path: str | Path) -> None:
+        """Load corpus entries from JSONL."""
+        path = Path(path)
+
+        with path.open("r", encoding="utf-8") as file:
+            for line_number, line in enumerate(file, start=1):
+                if not line.strip():
+                    continue
+
+                try:
+                    data = json.loads(line)
+                    entry = CorpusEntry(**data)
+                except (json.JSONDecodeError, TypeError, KeyError) as error:
+                    raise ValueError(
+                        f"Invalid corpus entry at {path}:{line_number}"
+                    ) from error
+
+                self.entries.append(entry)
+
     def __len__(self) -> int:
         return len(self.entries)

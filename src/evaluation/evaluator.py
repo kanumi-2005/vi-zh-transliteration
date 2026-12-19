@@ -2,14 +2,14 @@
 
 import sacrebleu
 import torch
-import torch.nn.functional as F
+import torch.nn as nn
 
-from torch import nn
 from torch.utils.data import DataLoader
 
 from data.vocabulary import Vocabulary
 from evaluation.decoding.greedy_search import greedy_search
 from evaluation.decoding.beam_search import beam_search
+from training.loss import CandidateCrossEntropyLoss
 
 
 class Evaluator:
@@ -35,6 +35,11 @@ class Evaluator:
         self.beam_size = beam_size
         self.length_penalty = length_penalty
         self.bleu_tokenize = bleu_tokenize
+
+        self.criterion = CandidateCrossEntropyLoss(
+            label_smoothing=0.0,
+            ignore_index=self.vocab.pad_id,
+        )
 
         if decoding_strategy not in {"greedy", "beam_search"}:
             raise ValueError(
@@ -123,7 +128,7 @@ class Evaluator:
 
     @torch.inference_mode()
     def evaluate(self, dataloader: DataLoader) -> dict[str, object]:
-        """Evaluate the model using token-level loss and corpus BLEU."""
+        """Evaluate the model using candidate-aware loss and corpus BLEU."""
         was_training = self.model.training
         self.model.eval()
 
@@ -144,14 +149,10 @@ class Evaluator:
 
                 logits = self.model(src, tgt_input)
 
-                loss_sum = F.cross_entropy(
-                    logits.reshape(-1, logits.size(-1)),
-                    targets.reshape(-1),
-                    ignore_index=self.vocab.pad_id,
-                    reduction="sum",
+                loss_sum, num_tokens = self.criterion(
+                    logits,
+                    targets,
                 )
-
-                num_tokens = targets.ne(self.vocab.pad_id).sum()
 
                 total_loss += loss_sum.item()
                 total_tokens += num_tokens.item()

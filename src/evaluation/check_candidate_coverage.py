@@ -3,94 +3,25 @@
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any
+
+import torch
 
 from configs.data_config import DataConfig
-
+from data.candidate_set import CandidateSet
 from data.corpus import Corpus
+from data.tokenizer import ChineseTokenizer, VietnameseTokenizer
+from data.vocabulary import Vocabulary
 
 
 DIRECTIONS = ("vi_to_zh", "zh_to_vi")
 SPLITS = ("val", "test")
 
 
-def load_json(path: str | Path) -> dict[str, Any]:
-    """Load a JSON file."""
-    path = Path(path)
-
-    with path.open("r", encoding="utf-8") as file:
-        data = json.load(file)
-
-    if not isinstance(data, dict):
-        raise ValueError(f"Expected a JSON object in {path}.")
-
-    return data
-
-
-def load_vocab(path: str | Path) -> dict[str, int]:
-    """Load a vocabulary and create a token-to-ID mapping."""
-    data = load_json(path)
-
-    if "itos" not in data:
-        raise ValueError(
-            "Vocabulary file does not contain 'itos'."
-        )
-
-    itos = data["itos"]
-
-    if not isinstance(itos, list):
-        raise ValueError("'itos' must be a list.")
-
-    if len(itos) != len(set(itos)):
-        raise ValueError("Vocabulary contains duplicate tokens.")
-
-    return {
-        token: token_id
-        for token_id, token in enumerate(itos)
-    }
-
-
-def load_candidate_set(
-    path: str | Path,
-) -> dict[int, set[int]]:
-    """Load candidate IDs for each source token ID."""
-    data = load_json(path)
-
-    if "candidates" not in data:
-        raise ValueError(
-            "Candidate-set file does not contain 'candidates'."
-        )
-
-    raw_candidates = data["candidates"]
-
-    if not isinstance(raw_candidates, dict):
-        raise ValueError("'candidates' must be a JSON object.")
-
-    return {
-        int(token_id): {int(candidate_id) for candidate_id in candidate_ids}
-        for token_id, candidate_ids in raw_candidates.items()
-    }
-
-
-def tokenize_zh(text: str) -> list[str]:
-    """Tokenize Chinese text into individual characters."""
-    return [
-        char
-        for word in text.strip().split()
-        for char in word
-    ]
-
-
-def tokenize_vi(text: str) -> list[str]:
-    """Tokenize Vietnamese text by whitespace."""
-    return text.strip().split()
-
-
 def check_pair(
     src_tokens: list[str],
     tgt_tokens: list[str],
     token_to_id: dict[str, int],
-    candidates: dict[int, set[int]],
+    candidate_set: CandidateSet,
     direction: str,
     split: str,
     stats: dict,
@@ -115,7 +46,15 @@ def check_pair(
             missing_pairs[(src_token, tgt_token)] += 1
             continue
 
-        if tgt_id in candidates.get(src_id, set()):
+        candidate_ids, valid = candidate_set.get_candidates(
+            torch.tensor([src_id])
+        )
+
+        is_covered = (
+            (candidate_ids[0][valid[0]] == tgt_id).any().item()
+        )
+
+        if is_covered:
             result["covered"] += 1
         else:
             result["uncovered"] += 1
@@ -126,7 +65,9 @@ def process_corpus(
     path: str | Path,
     split: str,
     token_to_id: dict[str, int],
-    candidates: dict[int, set[int]],
+    candidate_set: CandidateSet,
+    zh_tokenizer: ChineseTokenizer,
+    vi_tokenizer: VietnameseTokenizer,
     stats: dict,
     uncovered: dict,
 ) -> None:
@@ -135,8 +76,8 @@ def process_corpus(
     corpus.load_jsonl(path)
 
     for entry in corpus.entries:
-        zh_tokens = tokenize_zh(entry.zh)
-        vi_tokens = tokenize_vi(entry.vi)
+        zh_tokens = zh_tokenizer.tokenize(entry.zh)
+        vi_tokens = vi_tokenizer.tokenize(entry.vi)
 
         if len(zh_tokens) != len(vi_tokens):
             stats[split]["unaligned_records"] += 1
@@ -146,7 +87,7 @@ def process_corpus(
             src_tokens=vi_tokens,
             tgt_tokens=zh_tokens,
             token_to_id=token_to_id,
-            candidates=candidates,
+            candidate_set=candidate_set,
             direction="vi_to_zh",
             split=split,
             stats=stats,
@@ -157,7 +98,7 @@ def process_corpus(
             src_tokens=zh_tokens,
             tgt_tokens=vi_tokens,
             token_to_id=token_to_id,
-            candidates=candidates,
+            candidate_set=candidate_set,
             direction="zh_to_vi",
             split=split,
             stats=stats,
@@ -274,8 +215,21 @@ def main() -> None:
     config = DataConfig()
 
     # Load vocabulary and candidate set.
-    token_to_id = load_vocab(config.vocab_path)
-    candidates = load_candidate_set(config.candidate_set_path)
+    vocabulary = Vocabulary()
+    vocabulary.load(config.vocab_path)
+
+    candidate_set = CandidateSet(config.candidate_set_path)
+
+    if candidate_set.vocab_size != len(vocabulary):
+        raise ValueError(
+            "Candidate-set vocabulary size does not match vocabulary size."
+        )
+
+    token_to_id = vocabulary.stoi
+
+    # Initialize tokenizers.
+    zh_tokenizer = ChineseTokenizer()
+    vi_tokenizer = VietnameseTokenizer()
 
     # Initialize statistics.
     stats = create_stats()
@@ -286,7 +240,9 @@ def main() -> None:
         path=config.val_path,
         split="val",
         token_to_id=token_to_id,
-        candidates=candidates,
+        candidate_set=candidate_set,
+        zh_tokenizer=zh_tokenizer,
+        vi_tokenizer=vi_tokenizer,
         stats=stats,
         uncovered=uncovered,
     )
@@ -295,7 +251,9 @@ def main() -> None:
         path=config.test_path,
         split="test",
         token_to_id=token_to_id,
-        candidates=candidates,
+        candidate_set=candidate_set,
+        zh_tokenizer=zh_tokenizer,
+        vi_tokenizer=vi_tokenizer,
         stats=stats,
         uncovered=uncovered,
     )

@@ -1,0 +1,7 @@
+torch
+tensorboard
+tqdm
+sacrebleu
+optuna
+pandas
+plotly

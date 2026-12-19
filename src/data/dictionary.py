@@ -61,20 +61,34 @@ class Dictionary:
 
         with path.open("r", encoding="utf-8") as file:
             for line in file:
-                line = line.rstrip("\n")
+                line = line.rstrip("\r\n")
 
                 if not line.strip():
                     continue
 
-                fields = line.split("\t")
+                fields = line.split("\t", maxsplit=1)
 
                 if len(fields) < 2:
                     continue
 
+                hanzi = fields[0].strip()
+                content = fields[1].strip()
+
+                if not content.startswith("[") or "]" not in content:
+                    continue
+
+                reading, _, definition = content[1:].partition("]")
+
+                readings = [
+                    item.strip()
+                    for item in reading.split(",")
+                    if item.strip()
+                ]
+
                 self.add_entry(
-                    hanzi=fields[0],
-                    readings=fields[1].split(","),
-                    definition=fields[2] if len(fields) > 2 else "",
+                    hanzi=hanzi,
+                    readings=readings,
+                    definition=definition.strip(),
                 )
 
     def save_jsonl(self, path: str | Path) -> None:

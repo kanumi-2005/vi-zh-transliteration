@@ -19,7 +19,7 @@ class TrainingConfig:
     """Configuration for model training."""
 
     # Training
-    epochs: int = 100
+    epochs: int = 50
     learning_rate: float = 1e-4
     weight_decay: float = 1e-5
     max_grad_norm: float = 1.0

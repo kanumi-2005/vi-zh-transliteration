@@ -90,6 +90,15 @@ class Trainer:
             weight_decay=config.weight_decay,
         )
 
+        # Scheduler: linear warmup + inverse square root decay
+        self.scheduler = torch.optim.lr_scheduler.LambdaLR(
+            self.optimizer,
+            lr_lambda=lambda step: min(
+                (step + 1) / config.warmup_steps,
+                math.sqrt(config.warmup_steps / (step + 1)),
+            ),
+        )
+
         # Training state
         self.global_step = 0
         self.best_val_loss = float("inf")
@@ -248,15 +257,26 @@ class Trainer:
                 self.config.max_grad_norm,
             )
 
+            # Record the learning rate used for this batch.
+            learning_rate = self.optimizer.param_groups[0]["lr"]
+
+            # Detect whether GradScaler skips the optimizer update.
+            scale_before = self.scaler.get_scale()
+
             self.scaler.step(self.optimizer)
             self.scaler.update()
+
+            scale_after = self.scaler.get_scale()
+
+            # Advance the scheduler only after a successful update.
+            if scale_after >= scale_before:
+                self.scheduler.step()
 
             total_loss += loss_sum.item()
             total_tokens += num_tokens.item()
             self.global_step += 1
 
             avg_loss = total_loss / max(total_tokens, 1)
-            learning_rate = self.optimizer.param_groups[0]["lr"]
 
             progress_bar.set_postfix(
                 loss=f"{avg_loss:.4f}",
@@ -355,6 +375,7 @@ class Trainer:
                 "epoch": epoch,
                 "model_state_dict": self.model.state_dict(),
                 "optimizer_state_dict": self.optimizer.state_dict(),
+                "scheduler_state_dict": self.scheduler.state_dict(),
                 "scaler_state_dict": self.scaler.state_dict(),
                 "val_loss": val_loss,
                 "best_val_loss": self.best_val_loss,
@@ -379,6 +400,17 @@ class Trainer:
         self.optimizer.load_state_dict(
             checkpoint["optimizer_state_dict"],
         )
+
+        if "scheduler_state_dict" in checkpoint:
+            self.scheduler.load_state_dict(
+                checkpoint["scheduler_state_dict"],
+            )
+        else:
+            print(
+                "Warning: Checkpoint has no scheduler state. "
+                "Scheduler will restart from its initial state."
+            )
+
         self.scaler.load_state_dict(
             checkpoint["scaler_state_dict"],
         )

@@ -19,12 +19,19 @@ class TrainingConfig:
     """Configuration for model training."""
 
     # Training
-    epochs: int = 50
+    epochs: int = 100
     learning_rate: float = 1e-4
     weight_decay: float = 1e-5
     max_grad_norm: float = 1.0
-    label_smoothing: float = 0.0
+    label_smoothing: float = 0.1
     seed: int = 42
+
+    # Scheduler
+    warmup_steps: int = 1000
+
+    # Early stopping
+    early_stopping_patience: int = 10
+    early_stopping_min_delta: float = 1e-4
 
     # Device and precision
     device: torch.device = field(default_factory=get_default_device)
@@ -59,6 +66,19 @@ class TrainingConfig:
 
         if not 0 <= self.label_smoothing < 1:
             raise ValueError("label_smoothing must be in [0, 1).")
+
+        if self.warmup_steps <= 0:
+            raise ValueError("warmup_steps must be positive.")
+
+        if self.early_stopping_patience <= 0:
+            raise ValueError(
+                "early_stopping_patience must be positive."
+            )
+
+        if self.early_stopping_min_delta < 0:
+            raise ValueError(
+                "early_stopping_min_delta must be non-negative."
+            )
 
         if self.log_interval <= 0:
             raise ValueError("log_interval must be positive.")

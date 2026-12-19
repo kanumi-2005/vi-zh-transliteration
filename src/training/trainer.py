@@ -8,8 +8,10 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
+from tqdm import tqdm
 
 from configs.training_config import TrainingConfig
+from training.loss import CandidateCrossEntropyLoss
 
 
 class Trainer:
@@ -72,10 +74,14 @@ class Trainer:
         # Model and optimization
         self.model = model.to(self.device)
 
-        self.criterion = nn.CrossEntropyLoss(
-            ignore_index=self.pad_id,
+        self.criterion = CandidateCrossEntropyLoss(
             label_smoothing=config.label_smoothing,
-            reduction="sum",
+            ignore_index=self.pad_id,
+        )
+
+        self.eval_criterion = CandidateCrossEntropyLoss(
+            label_smoothing=0.0,
+            ignore_index=self.pad_id,
         )
 
         self.optimizer = torch.optim.AdamW(
@@ -132,13 +138,18 @@ class Trainer:
 
         logits = self.model(src, tgt_input)
 
+        if torch.isnan(logits).any() or torch.isposinf(logits).any():
+            raise ValueError(
+                "Model produced NaN or positive infinity logits."
+            )
+
         gold_logits = logits.gather(
             dim=-1,
             index=tgt_output.unsqueeze(-1),
         ).squeeze(-1)
 
         invalid = (
-            torch.isneginf(gold_logits)
+            ~torch.isfinite(gold_logits)
             & (tgt_output != self.pad_id)
         )
 
@@ -176,21 +187,6 @@ class Trainer:
 
         return logits, tgt_output
 
-    def _compute_loss(
-        self,
-        logits: torch.Tensor,
-        targets: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Compute summed loss and the number of valid tokens."""
-        loss_sum = self.criterion(
-            logits.reshape(-1, logits.size(-1)),
-            targets.reshape(-1),
-        )
-
-        num_tokens = (targets != self.pad_id).sum()
-
-        return loss_sum, num_tokens
-
     def _log_metrics(
         self,
         prefix: str,
@@ -223,7 +219,13 @@ class Trainer:
         total_loss = 0.0
         total_tokens = 0
 
-        for batch_idx, batch in enumerate(train_loader):
+        progress_bar = tqdm(
+            train_loader,
+            desc=f"Epoch [{epoch}/{self.config.epochs}]",
+            leave=True,
+        )
+
+        for batch_idx, batch in enumerate(progress_bar):
             src, tgt = self._move_batch(batch)
 
             self.optimizer.zero_grad(set_to_none=True)
@@ -231,7 +233,7 @@ class Trainer:
             with self._autocast():
                 logits, targets = self._forward(src, tgt)
 
-                loss_sum, num_tokens = self._compute_loss(
+                loss_sum, num_tokens = self.criterion(
                     logits,
                     targets,
                 )
@@ -253,30 +255,30 @@ class Trainer:
             total_tokens += num_tokens.item()
             self.global_step += 1
 
-            if self.global_step % self.config.log_interval == 0:
-                avg_loss = total_loss / max(total_tokens, 1)
+            avg_loss = total_loss / max(total_tokens, 1)
+            learning_rate = self.optimizer.param_groups[0]["lr"]
 
-                print(
-                    f"Epoch [{epoch}] "
-                    f"Step [{batch_idx + 1}/{len(train_loader)}] "
-                    f"Loss: {avg_loss:.4f}"
+            progress_bar.set_postfix(
+                loss=f"{avg_loss:.4f}",
+                lr=f"{learning_rate:.2e}",
+            )
+
+            if self.writer is not None:
+                self.writer.add_scalar(
+                    "LearningRate",
+                    learning_rate,
+                    self.global_step,
+                )
+                self.writer.add_scalar(
+                    "GradientNorm",
+                    grad_norm.item(),
+                    self.global_step,
                 )
 
-                if self.writer is not None:
+                if self.global_step % self.config.log_interval == 0:
                     self._log_metrics(
                         "train",
                         avg_loss,
-                        self.global_step,
-                    )
-
-                    self.writer.add_scalar(
-                        "LearningRate",
-                        self.optimizer.param_groups[0]["lr"],
-                        self.global_step,
-                    )
-                    self.writer.add_scalar(
-                        "GradientNorm",
-                        grad_norm.item(),
                         self.global_step,
                     )
 
@@ -296,25 +298,37 @@ class Trainer:
         val_loader: DataLoader,
         epoch: int | None = None,
     ) -> float:
-        """Evaluate the model on the validation dataset."""
+        """Evaluate the model on the validation or test dataset."""
         self.model.eval()
 
         total_loss = 0.0
         total_tokens = 0
 
-        for batch in val_loader:
+        progress_bar = tqdm(
+            val_loader,
+            desc="Validation" if epoch is not None else "Evaluation",
+            leave=False,
+        )
+
+        for batch in progress_bar:
             src, tgt = self._move_batch(batch)
 
             with self._autocast():
                 logits, targets = self._forward(src, tgt)
 
-                loss_sum, num_tokens = self._compute_loss(
+                loss_sum, num_tokens = self.eval_criterion(
                     logits,
                     targets,
                 )
 
             total_loss += loss_sum.item()
             total_tokens += num_tokens.item()
+
+            avg_loss = total_loss / max(total_tokens, 1)
+
+            progress_bar.set_postfix(
+                loss=f"{avg_loss:.4f}",
+            )
 
         val_loss = total_loss / max(total_tokens, 1)
 

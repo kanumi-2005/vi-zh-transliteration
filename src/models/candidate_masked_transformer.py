@@ -27,11 +27,13 @@ class CandidateMaskedTransformer(nn.Module):
         self.register_buffer(
             "candidate_lookup",
             candidate_set.lookup.clone(),
+            persistent=False,
         )
 
         self.register_buffer(
             "candidate_valid",
             candidate_set.valid.clone(),
+            persistent=False,
         )
 
         if self.candidate_lookup.size(0) != candidate_set.vocab_size:
